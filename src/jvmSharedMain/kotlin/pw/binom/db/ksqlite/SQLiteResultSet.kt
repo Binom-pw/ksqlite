@@ -1,7 +1,6 @@
 package pw.binom.db.ksqlite
 
 import kotlin.concurrent.atomics.AtomicBoolean
-import noalloc.NoAlloc
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.konan.target.KonanTarget
 import java.util.Base64
 
 plugins {
+    alias(libs.plugins.noalloc)
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kn.clang)
@@ -518,17 +519,6 @@ kotlin {
                 api("pw.binom.db:kdatabase:0.1.0")
                 // @NoAlloc приходит АРТЕФАКТОМ, а не копией в исходниках.
                 //
-                // Раньше метка лежала в src/commonMain/kotlin/noalloc/NoAlloc.kt.
-                // Как только потребитель получал две библиотеки со своими копиями
-                // (ksqlite + link), Android-сборка падала:
-                //   Duplicate class noalloc.NoAlloc found in modules
-                //     ksqlite-debug.aar и link-android:41
-                // noalloc-api с версии 0.0.13 — KMP, поэтому подходит и нативным
-                // целям, и JS/wasmJs (раньше был JVM-jar, и копия была обходом).
-                // @NoAlloc — локальная копия (см. src/commonMain/kotlin/noalloc/
-                // NoAlloc.kt): артефакта noalloc-api в реестре нет, а GitHub-раннер
-                // внутреннего Nexus не видит. Аннотация compile-only по смыслу,
-                // но лежит в commonMain, чтобы ссылка из jvmSharedMain резолвилась.
             }
         }
         val commonTest by getting {
@@ -756,38 +746,13 @@ pluginManager.withPlugin("signing") {
 /*
  * noalloc: проверка отсутствия аллокаций на этапе компиляции.
  *
- * Плагин компилятора K2, жёстко привязан к версии Kotlin (FIR-API нестабилен).
- * При расхождении версий он МОЛЧА не работает: exit 0, ноль диагностик.
- * Собран под 2.4.20 — ровно версия этого проекта.
+ * Градл-плагин pw.binom.noalloc (KotlinCompilerPluginSupportPlugin) сам
+ * подставляет компиляторный плагин noalloc-plugin во ВСЕ компиляции
+ * (jvm/native/metadata). Разметка — штатной @Suppress("NoAlloc") на
+ * функциях: работает без зависимости от аннотации и без правки имён (JNI
+ * имена методов SQLiteNative не тронуты).
  *
- * Аннотация @NoAlloc лежит в дереве исходников (src/commonMain/kotlin/noalloc),
- * а не приходит артефактом: noalloc-api/noalloc-plugin в реестр не опубликованы,
- * а CI идёт с GitHub-раннера, откуда внутренний Nexus недоступен. Плагин находит
- * аннотацию по полному имени, поэтому копия равнозначна.
- *
- * Путь к плагину берётся из -PnoallocPluginJar=<path> или NOALLOC_PLUGIN_JAR.
- * Не задан — проверка отключается: обычная сборка не должна зависеть от
- * локального артефакта. CI, которому нужна проверка, собирает плагин из
- * исходников и передаёт путь.
+ * Версия плагина должна совпадать с Kotlin (FIR-API нестабилен):
+ * 0.1.0 собрана под Kotlin 2.5.0 — ровно версия этого проекта.
  */
-val noallocPluginPath: String? =
-    (findProperty("noallocPluginJar") as String?) ?: System.getenv("NOALLOC_PLUGIN_JAR")
-val noallocPluginFile: File? = noallocPluginPath?.let { file(it) }
 
-if (noallocPluginFile != null && noallocPluginFile.exists()) {
-    // Аргумент надо вешать на каждую компиляцию каждого таргета: единый
-    // KotlinCompilationTask-блок до компилятора не доходит (проверено —
-    // в --info нет ни одного -Xplugin, и пробник не падал).
-    kotlin.targets.all {
-        compilations.all {
-            compileTaskProvider.configure {
-                compilerOptions.freeCompilerArgs.add("-Xplugin=${noallocPluginFile.absolutePath}")
-            }
-        }
-    }
-    logger.lifecycle("[noalloc] проверка включена: ${noallocPluginFile.name}")
-} else {
-    logger.lifecycle(
-        "[noalloc] плагин не задан (-PnoallocPluginJar=<path>) — проверка @NoAlloc отключена",
-    )
-}
