@@ -525,7 +525,10 @@ kotlin {
                 //     ksqlite-debug.aar и link-android:41
                 // noalloc-api с версии 0.0.13 — KMP, поэтому подходит и нативным
                 // целям, и JS/wasmJs (раньше был JVM-jar, и копия была обходом).
-                api("pw.binom.noalloc:noalloc-api:0.0.16")
+                // @NoAlloc — локальная копия (см. src/commonMain/kotlin/noalloc/
+                // NoAlloc.kt): артефакта noalloc-api в реестре нет, а GitHub-раннер
+                // внутреннего Nexus не видит. Аннотация compile-only по смыслу,
+                // но лежит в commonMain, чтобы ссылка из jvmSharedMain резолвилась.
             }
         }
         val commonTest by getting {
