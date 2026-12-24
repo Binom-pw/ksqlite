@@ -523,6 +523,10 @@ kotlin {
         }
         val commonTest by getting {
             dependencies {
+                // kotlinx-io: удаление временных файлов теста в common-коде.
+                // Без него приходилось делать expect/actual removeFile, и на
+                // mingw posix.remove молча не удалял файл.
+                implementation(libs.kotlinx.io.core)
                 implementation(kotlin("test"))
                 implementation(kotlin("test-annotations-common"))
                 // Тесты пула гоняются в runTest — 1.11.0, та же версия, что у

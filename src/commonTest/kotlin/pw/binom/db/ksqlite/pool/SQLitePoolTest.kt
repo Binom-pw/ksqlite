@@ -1,6 +1,8 @@
 package pw.binom.db.ksqlite.pool
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 import pw.binom.db.SqlValue
 import pw.binom.db.transaction
 import kotlin.test.AfterTest
@@ -46,7 +48,8 @@ class SQLitePoolTest {
     }
 
     private fun removeIfExists(path: String) {
-        runCatching { removeFile(path) }
+        val p = Path(path)
+        if (SystemFileSystem.exists(p)) SystemFileSystem.delete(p, mustExist = false)
     }
 
     @Test
@@ -279,9 +282,6 @@ class SQLitePoolTest {
     private suspend fun openTestConnection(): SQLiteConnectionAdapter =
         SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/${newPath()}"))
 }
-
-/** Удаление файла. В common-коде файловой системы нет, поэтому per-platform. */
-internal expect fun removeFile(path: String)
 
 /**
  * Каталог для временных файлов теста — per-platform.
