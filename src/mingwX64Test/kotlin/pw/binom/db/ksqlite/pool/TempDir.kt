@@ -10,10 +10,14 @@ import platform.posix.getenv
  * На mingwX64 `/tmp` не существует вовсе — SQLite падал с code 14
  * «unable to open database file». Берём TEMP/TMP из окружения процесса;
  * если и их нет (служба без профиля), падаем на системный каталог.
- * Прямой слэш Windows принимает наравне с обратным.
+ *
+ * ⚠️ Обратные слэши заменяем на прямые: kotlinx-io.файловые Path склеивают
+ * сегменты через `/`, и `C:\...\Temp` + `/файл` даёт смешанный путь, на
+ * котором Win32 DeleteFile отвечает «Invalid argument» (проверено на живом
+ * раннере). С прямыми слэшами путь однородный и Windows его принимает.
  */
 actual val testTempDir: String
     @OptIn(ExperimentalForeignApi::class)
-    get() = getenv("TEMP")?.toKString()
+    get() = (getenv("TEMP")?.toKString()
         ?: getenv("TMP")?.toKString()
-        ?: "C:/Windows/Temp"
+        ?: "C:/Windows/Temp").replace('\\', '/')
