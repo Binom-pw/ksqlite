@@ -130,7 +130,12 @@ internal class SQLiteConnectionAdapter(
     override suspend fun query(sql: String): ResultSet {
         checkOpen()
         val stmt = db.prepare(sql)
-        return SQLiteResultSetAdapter(stmt.executeQuery(), stmt)
+        // ownStmt = true: этот statement создан здесь и больше никому не
+        // принадлежит — закрыть его обязан ResultSet. Без этого на Windows
+        // файл БД остаётся заблокированным (sqlite3_close_v2 откладывает
+        // закрытие, пока жив хоть один statement), и тесты падают на удалении
+        // временного файла — «Invalid argument».
+        return SQLiteResultSetAdapter(stmt.executeQuery(), stmt, ownStmt = true)
     }
 
     override suspend fun beginTransaction() {
@@ -217,7 +222,7 @@ internal class SQLitePreparedStatementAdapter(
     override suspend fun executeUpdate(): Long = stmt.executeUpdate().toLong()
 
     override suspend fun executeQuery(): ResultSet =
-        SQLiteResultSetAdapter(stmt.executeQuery(), stmt)
+        SQLiteResultSetAdapter(stmt.executeQuery(), stmt, ownStmt = false)
 
     override fun close() {
         stmt.close()
@@ -251,6 +256,8 @@ internal class SQLitePreparedStatementAdapter(
 internal class SQLiteResultSetAdapter(
     private val rs: SQLiteResultSet,
     private val stmt: SQLitePreparedStatement?,
+    /** true — statement создан под этот запрос и закрывается вместе с ResultSet. */
+    private val ownStmt: Boolean = false,
 ) : ResultSet {
 
     override val columns: List<String> = (0 until rs.columnCount).map { rs.columnName(it) }
@@ -284,5 +291,6 @@ internal class SQLiteResultSetAdapter(
 
     override fun close() {
         rs.close()
+        if (ownStmt) stmt?.close()
     }
 }
