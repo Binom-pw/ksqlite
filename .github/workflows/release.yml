@@ -222,7 +222,24 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
         run: |
           set -euo pipefail
-          command -v gpg >/dev/null 2>&1 || brew install gnupg
+          # У службы раннера PATH минимальный (/usr/bin:/bin): homebrew не виден.
+          # gpg не в /usr/bin — либо уже есть в homebrew, либо доставляем.
+          if ! command -v gpg >/dev/null 2>&1; then
+            for d in /opt/homebrew/bin /usr/local/bin; do
+              if [ -x "$d/gpg" ]; then
+                export PATH="$d:$PATH"
+                echo "$d" >> "$GITHUB_PATH"
+                break
+              fi
+            done
+          fi
+          if ! command -v gpg >/dev/null 2>&1; then
+            BREW=$(command -v brew || ls /opt/homebrew/bin/brew 2>/dev/null || true)
+            [ -n "$BREW" ] || { echo "::error::gpg нет и brew не найден"; exit 1; }
+            "$BREW" install gnupg
+            export PATH="/opt/homebrew/bin:$PATH"
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          fi
           mkdir -p ~/.gnupg
           chmod 700 ~/.gnupg
           echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
