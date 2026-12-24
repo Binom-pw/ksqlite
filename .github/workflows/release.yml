@@ -10,7 +10,7 @@
 # C-ядро (sqlite3 + sqlite-vec + JNI-обвязка), и на каждой ОС оно своё.
 #   - macos: macosArm64Test (cinterop) + jvmTest (darwin-срез)
 #   - linux: linuxX64Test  (cinterop) + jvmTest (linux-срез)
-#   - windows: mingwX64Test (cinterop) + jvmTest (mingw-срез)
+#   - windows: mingwX64Test (cinterop); jvmTest там не идёт — тянет linux-срез
 # Публикация идёт ТОЛЬКО на маке: Apple-таргеты (macosArm64, iosArm64)
 # собираются исключительно на macOS, а jar обязан нести все срезы
 # (linux_x64/linux_arm64/mingw_x64/macos_arm64 — см. шаг Verify).
@@ -46,6 +46,13 @@ on:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+
+env:
+  # Локаль обязательна: в тестах есть русские имена функций, и при POSIX-локали
+  # Kotlin не может записать файл класса с не-ASCII именем (InvalidPathException
+  # до запуска тестов). Та же причина, что в Gitea-workflow.
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
 
 jobs:
   # ─────────────────────────── Тесты: Linux ────────────────────────────
@@ -149,11 +156,16 @@ jobs:
           fi
           "$JAVA_HOME/bin/java" -version
 
-      - name: Tests (JVM + mingwX64 native)
+      # Только mingwX64Test: jvmTest на винде тянет за собой jvmProcessResources,
+      # а тот — сборку ВСЕХ срезов (linux/mingw/macos) для jar. На винде
+      # linux-срез линкуется lld без zlib и падает на сжатых debug-секциях
+      # (ELFCOMPRESS_ZLIB). JVM-тесты гоняются на linux и mac — там jvmTest
+      # собирает все срезы успешно. Windows проверяет своё: mingw-натив.
+      - name: Tests (mingwX64 native)
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew jvmTest mingwX64Test --no-daemon --stacktrace
+          ./gradlew mingwX64Test --no-daemon --stacktrace
 
   # ──────────────────────────── Публикация ─────────────────────────────
   publish:
