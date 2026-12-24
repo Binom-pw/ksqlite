@@ -40,9 +40,9 @@ class SQLitePoolTest {
         // Файлы в /tmp; удаляем и сам файл, и WAL-спутники, иначе следующий
         // прогон подхватит старые данные.
         for (p in tempFiles) {
-            removeIfExists("$testTempDir/$p")
-            removeIfExists("$testTempDir/$p-wal")
-            removeIfExists("$testTempDir/$p-shm")
+            removeIfExists(Path(testTempDir, p).toString())
+            removeIfExists(Path(testTempDir, "$p-wal").toString())
+            removeIfExists(Path(testTempDir, "$p-shm").toString())
         }
         tempFiles.clear()
     }
@@ -55,7 +55,7 @@ class SQLitePoolTest {
     @Test
     fun `соединение открывается и отвечает на SELECT`() = runTest {
         val conn = SQLiteConnectionAdapter(
-            pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/${newPath()}"),
+            pw.binom.db.ksqlite.SQLiteConnection.open(Path(testTempDir, newPath()).toString()),
         )
         try {
             conn.query("SELECT 42 AS answer").use { rs ->
@@ -154,7 +154,7 @@ class SQLitePoolTest {
     @Test
     fun `транзакция коммитится`() = runTest {
         val path = newPath()
-        val conn = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/$path"))
+        val conn = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open(Path(testTempDir, path).toString()))
         try {
             conn.executeUpdate("CREATE TABLE tx (v INTEGER)")
             conn.transaction { tx ->
@@ -166,7 +166,7 @@ class SQLitePoolTest {
         }
 
         // Новое соединение видит данные: значит коммит реально записан.
-        val conn2 = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/$path"))
+        val conn2 = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open(Path(testTempDir, path).toString()))
         try {
             conn2.query("SELECT count(*) FROM tx").use { rs ->
                 assertTrue(rs.next())
@@ -280,7 +280,7 @@ class SQLitePoolTest {
     }
 
     private suspend fun openTestConnection(): SQLiteConnectionAdapter =
-        SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/${newPath()}"))
+        SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open(Path(testTempDir, newPath()).toString()))
 }
 
 /**
