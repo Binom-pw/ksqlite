@@ -45,11 +45,10 @@ class SQLiteCommonTest {
     @Test
     fun `open with path that is actually a directory throws SQLiteException`() {
         // Same regression coverage as above but for the "path resolves to an
-        // existing directory" failure mode. /tmp is universally writable and
-        // almost certainly present on every CI host; sqlite3_open_v2 will
-        // refuse to open it as a database file with SQLITE_CANTOPEN.
+        // existing directory" failure mode. Каталог берём платформенный:
+        // на POSIX это /tmp, на Windows /tmp не существует.
         assertFails {
-            SQLiteConnection.open("/tmp")
+            SQLiteConnection.open(pw.binom.db.ksqlite.pool.testTempDir)
         }
     }
 

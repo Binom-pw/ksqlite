@@ -38,9 +38,9 @@ class SQLitePoolTest {
         // Файлы в /tmp; удаляем и сам файл, и WAL-спутники, иначе следующий
         // прогон подхватит старые данные.
         for (p in tempFiles) {
-            removeIfExists("/tmp/$p")
-            removeIfExists("/tmp/$p-wal")
-            removeIfExists("/tmp/$p-shm")
+            removeIfExists("$testTempDir/$p")
+            removeIfExists("$testTempDir/$p-wal")
+            removeIfExists("$testTempDir/$p-shm")
         }
         tempFiles.clear()
     }
@@ -52,7 +52,7 @@ class SQLitePoolTest {
     @Test
     fun `соединение открывается и отвечает на SELECT`() = runTest {
         val conn = SQLiteConnectionAdapter(
-            pw.binom.db.ksqlite.SQLiteConnection.open("/tmp/${newPath()}"),
+            pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/${newPath()}"),
         )
         try {
             conn.query("SELECT 42 AS answer").use { rs ->
@@ -151,7 +151,7 @@ class SQLitePoolTest {
     @Test
     fun `транзакция коммитится`() = runTest {
         val path = newPath()
-        val conn = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("/tmp/$path"))
+        val conn = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/$path"))
         try {
             conn.executeUpdate("CREATE TABLE tx (v INTEGER)")
             conn.transaction { tx ->
@@ -163,7 +163,7 @@ class SQLitePoolTest {
         }
 
         // Новое соединение видит данные: значит коммит реально записан.
-        val conn2 = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("/tmp/$path"))
+        val conn2 = SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/$path"))
         try {
             conn2.query("SELECT count(*) FROM tx").use { rs ->
                 assertTrue(rs.next())
@@ -277,8 +277,15 @@ class SQLitePoolTest {
     }
 
     private suspend fun openTestConnection(): SQLiteConnectionAdapter =
-        SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("/tmp/${newPath()}"))
+        SQLiteConnectionAdapter(pw.binom.db.ksqlite.SQLiteConnection.open("$testTempDir/${newPath()}"))
 }
 
 /** Удаление файла. В common-коде файловой системы нет, поэтому per-platform. */
 internal expect fun removeFile(path: String)
+
+/**
+ * Каталог для временных файлов теста — per-platform.
+ * На POSIX это `/tmp`, на Windows `/tmp` не существует вовсе (SQLite падал
+ * с code 14). Windows-актуал берёт TEMP из окружения.
+ */
+internal expect val testTempDir: String
