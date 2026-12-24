@@ -1,35 +1,37 @@
-# Публикация в Maven Central по тегу N.N.N (или N.N.N-suffix).
+# Сборка, тесты на трёх платформах и публикация в Maven Central.
 #
-# Схема взята из serial-kmp: ОДНА джоба на macOS-хосте, потому что macOS —
-# единственная платформа, где Kotlin/Native собирает Apple-таргеты
-# (macosArm64/macosX64); оттуда же кросс-собираются linuxX64/linuxArm64/
-# mingwX64 и Android-ABI. Один Sonatype-деплоймент — всё в нём.
+# Схема (та же, что у остальных библиотек caffeine-mgn):
 #
-# ## Что изменилось против прежней ubuntu-джобы
+#   test-linux   ┐
+#   test-macos   ├──▶ publish (macos) — только после зелёных тестов всех трёх
+#   test-windows ┘
 #
-# Раньше публикация шла с ubuntu-latest, и это работало — но при этом
-# jar НЕ НЁС macOS-библиотек: их физически нельзя собрать на Linux. Значит
-# потребитель на маке получал jar без `macos_arm64/libksqlite.dylib` и падал
-# на UnsatisfiedLinkError. Теперь jar собирается на маке и несёт все пять
-# срезов.
+# Почему тесты на трёх платформах, а не только на маке: у ksqlite нативное
+# C-ядро (sqlite3 + sqlite-vec + JNI-обвязка), и на каждой ОС оно своё.
+#   - macos: macosArm64Test (cinterop) + jvmTest (darwin-срез)
+#   - linux: linuxX64Test  (cinterop) + jvmTest (linux-срез)
+#   - windows: mingwX64Test (cinterop) + jvmTest (mingw-срез)
+# Публикация идёт ТОЛЬКО на маке: Apple-таргеты (macosArm64, iosArm64)
+# собираются исключительно на macOS, а jar обязан нести все срезы
+# (linux_x64/linux_arm64/mingw_x64/macos_arm64 — см. шаг Verify).
 #
-# ## Кросс-заголовки
+# ## Кросс-JNI заголовки
 #
-# Главная тонкость: macOS-JDK не содержит `include/linux` и `include/win32`.
-# Без чужих `jni_md.h` linux- и mingw-JNI молча получают SKIPPED, и в jar
-# остаётся только macOS-срез. Провижн идёт ОТДЕЛЬНЫМ шагом ДО gradlew, потому
-# что kn-clang вычисляет доступность заголовков на этапе КОНФИГУРАЦИИ, а не
-# выполнения: Gradle-задача, висящая в графе, к этому моменту уже опоздала
-# (проверено на duckdb-kmp).
+# macOS-JDK не содержит `include/linux` и `include/win32`. Без чужих
+# `jni_md.h` linux- и mingw-JNI молча получают SKIPPED, и в jar остаётся
+# только macOS-срез. Провижн идёт ДО любого gradlew: kn-clang вычисляет
+# доступность заголовков на этапе КОНФИГУРАЦИИ, а не выполнения.
 #
-# В самом build.gradle.kts ksqlite теперь тоже докачивает заголовки при
-# конфигурации — так что шаг здесь нужен как страховка и как явный лог в CI.
+# ## Публикация в Maven Central
 #
-# ## Что НЕ запускается на маке
+# Через `publishToMavenCentral` (vanniktech). Секреты репозитория:
+#   CENTRAL_USENAME / CENTRAL_PASSWORD — Sonatype Central Portal
+#   GPG_PRIVATE_KEY / GPG_PASSWORD / GPG_KEY_ID — подпись артефактов
 #
-# linuxX64Test / linuxArm64Test / mingwX64Test: бинарник линкуется, но под
-# чужую платформу не исполняется. Для них только компиляция/линковка в
-# составе публикации.
+# ## Раннеры
+#
+# Все три платформы — self-hosted раннеры организации Binom-pw (свои машины,
+# не GitHub-hosted): в очереди GitHub-hosted можно висеть 15+ минут.
 
 name: Release to Maven Central
 
@@ -37,29 +39,151 @@ on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+*'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
-jobs:
-  publish:
-    runs-on: macos-latest
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
+jobs:
+  # ─────────────────────────── Тесты: Linux ────────────────────────────
+  test-linux:
+    name: "Test (Linux: jvm + linuxX64 native)"
+    runs-on: [self-hosted, linux-x64]
+    timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (git — без actions/checkout, на раннере нет node)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.ref_name }}" || git fetch -q --depth 1 origin main
+          git checkout -q FETCH_HEAD
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: 21
-          distribution: temurin
+        shell: bash
+        run: |
+          set -euo pipefail
+          JDK=$(ls -d /usr/lib/jvm/java-21-openjdk* 2>/dev/null | head -1)
+          if [ -z "$JDK" ]; then
+            echo "::error::JDK 21 не найден в /usr/lib/jvm (есть: $(ls /usr/lib/jvm))"; exit 1
+          fi
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+          echo "$JDK/bin" >> "$GITHUB_PATH"
+          "$JDK/bin/java" -version
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Tests (JVM + linuxX64 native)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME
+          ./gradlew jvmTest linuxX64Test --no-daemon --stacktrace
+
+  # ─────────────────────────── Тесты: macOS ────────────────────────────
+  test-macos:
+    name: "Test (macOS: jvm + macosArm64 native)"
+    runs-on: [self-hosted, macos-arm64]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout (git — на маке нет node)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.ref_name }}" || git fetch -q --depth 1 origin main
+          git checkout -q FETCH_HEAD
+
+      - name: Set up JDK 21
+        shell: bash
+        run: |
+          set -euo pipefail
+          JDK=$(/usr/libexec/java_home -v 21 2>/dev/null || true)
+          if [ -z "$JDK" ]; then
+            echo "::error::JDK 21 не найден (java_home: $(/usr/libexec/java_home -V 2>&1 | tr '\n' ' '))"; exit 1
+          fi
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+          echo "$JDK/bin" >> "$GITHUB_PATH"
+          "$JDK/bin/java" -version
+
+      - name: Tests (JVM + macosArm64 native)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME
+          ./gradlew jvmTest macosArm64Test --no-daemon --stacktrace
+
+  # ────────────────────────── Тесты: Windows ───────────────────────────
+  test-windows:
+    name: "Test (Windows: jvm + mingwX64 native)"
+    runs-on: [self-hosted, windows-x64]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout (git — на винде нет node)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.ref_name }}" || git fetch -q --depth 1 origin main
+          git checkout -q FETCH_HEAD
+
+      - name: Set up JDK 21
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
+            echo "::error::JAVA_HOME не задан или java не найден: '$JAVA_HOME'"; exit 1
+          fi
+          "$JAVA_HOME/bin/java" -version
+
+      - name: Tests (JVM + mingwX64 native)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew jvmTest mingwX64Test --no-daemon --stacktrace
+
+  # ──────────────────────────── Публикация ─────────────────────────────
+  publish:
+    name: Publish to Maven Central
+    needs: [test-linux, test-macos, test-windows]
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, macos-arm64]
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout (git — на маке нет node)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.ref_name }}" || git fetch -q --depth 1 origin main
+          git checkout -q FETCH_HEAD
+
+      - name: Set up JDK 21
+        shell: bash
+        run: |
+          set -euo pipefail
+          JDK=$(/usr/libexec/java_home -v 21 2>/dev/null || true)
+          if [ -z "$JDK" ]; then
+            echo "::error::JDK 21 не найден"; exit 1
+          fi
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+          echo "$JDK/bin" >> "$GITHUB_PATH"
+          "$JDK/bin/java" -version
 
       # Кросс-JNI заголовки. Должно быть ДО любого gradlew: kn-clang считает
       # jni_md.h доступным при конфигурации проекта, иначе linux/mingw JNI
       # получают SKIPPED и в jar остаётся один macOS-срез.
       - name: Provision cross JNI headers (linux/win32 jni_md.h)
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p build/jni-include/linux build/jni-include/win32 build/jni-include/darwin
@@ -72,6 +196,7 @@ jobs:
           ls -l build/jni-include/*/jni_md.h
 
       - name: Import GPG key
+        shell: bash
         env:
           GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
@@ -91,15 +216,13 @@ jobs:
           fi
           gpg --list-secret-keys --with-colons | grep -q '^sec' && echo "GPG key imported"
 
-      # Тесты, которые физически исполняются на этом хосте: JVM (через
-      # darwin-срез) и macOS-arm64 native (cinterop через C-ядро).
-      - name: Run host tests (JVM + macOS native)
-        run: ./gradlew jvmTest macosArm64Test --stacktrace
-
       # Компиляция не-macOS таргетов: их бинарники не исполнить на маке, но
       # они обязаны собираться — иначе публикация уедет без них.
       - name: Compile cross targets (linux/mingw/android)
+        shell: bash
         run: |
+          set -euo pipefail
+          export JAVA_HOME
           ./gradlew \
             :compileKotlinLinuxX64 :compileKotlinLinuxArm64 \
             :compileKotlinMingwX64 \
@@ -111,8 +234,10 @@ jobs:
       # NativeLoader грузит в рантайме. Проверка доказывает, что кросс-сборки
       # на маке не превратились в SKIPPED.
       - name: Verify JVM jar carries every host native library
+        shell: bash
         run: |
           set -euo pipefail
+          export JAVA_HOME
           ./gradlew jvmJar --stacktrace
           JAR="$(find build/libs -name 'ksqlite-jvm-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -1)"
           test -n "$JAR" || { echo "::error::JVM-jar не собран"; ls -l build/libs; exit 1; }
@@ -132,7 +257,7 @@ jobs:
               fail=1
               continue
             fi
-            echo "== $entry ($(stat -f%z "$path") байт)"
+            echo "== $entry ($(wc -c < "$path") байт)"
           done
           file /tmp/jar-payload/linux_x64/libksqlite.so   | grep -q 'ELF 64-bit'   || { echo "::error::linux_x64 не ELF"; fail=1; }
           file /tmp/jar-payload/linux_arm64/libksqlite.so | grep -q 'ARM aarch64'  || { echo "::error::linux_arm64 не aarch64"; fail=1; }
@@ -143,8 +268,20 @@ jobs:
       # AAR обязан нести все четыре Android-ABI: иначе приложение на
       # пропущенной ABI упадёт на dlopen.
       - name: Verify Android AAR carries all four ABIs
+        shell: bash
         run: |
           set -euo pipefail
+          export JAVA_HOME
+          # На self-hosted маке ANDROID_HOME в окружении не выставлен —
+          # SDK лежит в ~/Library/Android/sdk. Подставляем, если не задан.
+          if [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Library/Android/sdk" ]; then
+            echo "ANDROID_HOME=$HOME/Library/Android/sdk" >> "$GITHUB_ENV"
+            export ANDROID_HOME="$HOME/Library/Android/sdk"
+          fi
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::ANDROID_HOME не задан или каталог не существует: '$ANDROID_HOME'"; exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME"
           ./gradlew assembleRelease --stacktrace
           aar=build/outputs/aar/ksqlite-release.aar
           test -f "$aar" || { echo "::error::AAR не собран"; exit 1; }
@@ -153,13 +290,17 @@ jobs:
           test "$count" -eq 4 || { echo "::error::ожидалось 4 ABI в AAR, найдено $count"; exit 1; }
 
       - name: Repository hygiene (no build outputs tracked)
+        shell: bash
         run: test "$(git ls-files | grep -cE '^(build|\.gradle)/')" = "0"
 
       - name: Publish all targets to Maven Central
+        shell: bash
         env:
           GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
           GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
         run: |
+          set -euo pipefail
+          export JAVA_HOME
           ./gradlew publishToMavenCentral \
             -Pversion=${{ github.ref_name }} \
             -PsigningUseGpg=true \
