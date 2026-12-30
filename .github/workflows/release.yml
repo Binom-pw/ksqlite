@@ -8,9 +8,8 @@
 #
 # Каждая задача гоняет `./gradlew testAll` — единый вход, на хосте он
 # разворачивается в его тесты (jvmTest + нативный тест хоста; на Windows —
-# только mingwX64Test, см. testAll в build.gradle.kts). По пушу запускаются
-# только эти три задачи; публикация — только по тегу (или workflow_dispatch)
-# и только после зелёных тестов всех трёх.
+# только mingwX64Test, см. testAll в build.gradle.kts). Запуск — только по
+# тегу; публикация — только после зелёных тестов всех трёх.
 #
 # Почему тесты на трёх платформах, а не только на маке: у ksqlite нативное
 # C-ядро (sqlite3 + sqlite-vec + JNI-обвязка), и на каждой ОС оно своё.
@@ -41,17 +40,13 @@
 
 name: Release to Maven Central
 
+# Только при выпуске релиза: по тегу запускаются тесты на трёх платформах
+# и, если все прошли, публикация в Maven Central. По пушу и PR ничего не
+# гоняется — локальная проверка по-прежнему `./gradlew testAll`.
 on:
-  # По пушу (любая ветка) — только тесты, публикация не запускается
-  # (job publish gated по тегу / workflow_dispatch ниже).
   push:
-    branches:
-      - '**'
     tags:
       - '[0-9]+.[0-9]+.[0-9]+*'
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -180,7 +175,7 @@ jobs:
   publish:
     name: Publish to Maven Central
     needs: [test-linux, test-macos, test-windows]
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: [self-hosted, macos-arm64]
     timeout-minutes: 180
 
