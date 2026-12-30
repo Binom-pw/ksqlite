@@ -601,6 +601,41 @@ tasks.named<Jar>("jvmJar") {
     }
 }
 
+/*
+ * testAll — единый вход в тесты для CI (см. .github/workflows/release.yml).
+ *
+ * На каждом хосте гоняет только то, что реально исполнимо на нём:
+ *   - Linux:   jvmTest + linuxX64Test (на arm64-хосте — linuxArm64Test)
+ *   - macOS:   jvmTest + macosArm64Test (на x64-хосте — macosX64Test)
+ *   - Windows: mingwX64Test ТОЛЬКО. jvmTest на винде тащит за собой
+ *              jvmProcessResources → сборку всех срезов jar, а linux-срез
+ *              там линкуется lld без zlib и падает на сжатых debug-секциях
+ *              (ELFCOMPRESS_ZLIB). JVM-тесты покрываются на linux и mac.
+ *
+ * Сгенерированный KGP `allTests` на Windows включает jvmTest и поэтому
+ * не годится как единый вход. Здесь — та же семантика «все тесты этого
+ * хоста», без чужих.
+ */
+val hostTestTask = when (HostManager.host) {
+    KonanTarget.LINUX_X64 -> "linuxX64Test"
+    KonanTarget.LINUX_ARM64 -> "linuxArm64Test"
+    KonanTarget.MACOS_X64 -> "macosX64Test"
+    KonanTarget.MACOS_ARM64 -> "macosArm64Test"
+    KonanTarget.MINGW_X64 -> "mingwX64Test"
+    else -> null
+}
+tasks.register("testAll") {
+    group = "verification"
+    description = "Runs all tests executable on this host (jvm + host native target)."
+    if (HostManager.host.family != Family.MINGW) {
+        dependsOn(tasks.named("jvmTest"))
+    }
+    hostTestTask?.let { dependsOn(tasks.named(it)) }
+    if (hostTestTask == null) {
+        doFirst { logger.warn("[testAll] host ${HostManager.host} has no native test task; running jvmTest only.") }
+    }
+}
+
 publishing {
     /*
      * Publishing wiring.

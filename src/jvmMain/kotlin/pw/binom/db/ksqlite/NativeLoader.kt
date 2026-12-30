@@ -159,19 +159,24 @@ internal object NativeLoader {
         false
     }
 
-    private fun posixOwnerOnlyAttrs(): Array<FileAttribute<*>> = try {
-        arrayOf(
-            PosixFilePermissions.asFileAttribute(
-                EnumSet.of(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.OWNER_EXECUTE,
+    // PosixFilePermissions.asFileAttribute() сам по себе НЕ бросает на
+    // Windows — UnsupportedOperationException летит при ПРИМЕНЕНИИ атрибута
+    // (Files.createDirectories). Поэтому проверять надо поддержку view'и
+    // файловой системы, а не конструкцию атрибута.
+    private fun posixOwnerOnlyAttrs(): Array<FileAttribute<*>> =
+        if (!java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            emptyArray()
+        } else {
+            arrayOf(
+                PosixFilePermissions.asFileAttribute(
+                    EnumSet.of(
+                        PosixFilePermission.OWNER_READ,
+                        PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.OWNER_EXECUTE,
+                    ),
                 ),
-            ),
-        )
-    } catch (_: UnsupportedOperationException) {
-        emptyArray()
-    }
+            )
+        }
 
     private fun currentResource(): String {
         val os = System.getProperty("os.name").lowercase()

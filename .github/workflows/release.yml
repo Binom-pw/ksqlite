@@ -6,6 +6,12 @@
 #   test-macos   ├──▶ publish (macos) — только после зелёных тестов всех трёх
 #   test-windows ┘
 #
+# Каждая задача гоняет `./gradlew testAll` — единый вход, на хосте он
+# разворачивается в его тесты (jvmTest + нативный тест хоста; на Windows —
+# только mingwX64Test, см. testAll в build.gradle.kts). По пушу запускаются
+# только эти три задачи; публикация — только по тегу (или workflow_dispatch)
+# и только после зелёных тестов всех трёх.
+#
 # Почему тесты на трёх платформах, а не только на маке: у ksqlite нативное
 # C-ядро (sqlite3 + sqlite-vec + JNI-обвязка), и на каждой ОС оно своё.
 #   - macos: macosArm64Test (cinterop) + jvmTest (darwin-срез)
@@ -36,7 +42,11 @@
 name: Release to Maven Central
 
 on:
+  # По пушу (любая ветка) — только тесты, публикация не запускается
+  # (job publish gated по тегу / workflow_dispatch ниже).
   push:
+    branches:
+      - '**'
     tags:
       - '[0-9]+.[0-9]+.[0-9]+*'
   pull_request:
@@ -84,12 +94,12 @@ jobs:
           echo "$JDK/bin" >> "$GITHUB_PATH"
           "$JDK/bin/java" -version
 
-      - name: Tests (JVM + linuxX64 native)
+      - name: Tests (testAll — JVM + linuxX64 native)
         shell: bash
         run: |
           set -euo pipefail
           export JAVA_HOME
-          ./gradlew jvmTest linuxX64Test --no-daemon --stacktrace
+          ./gradlew testAll --no-daemon --stacktrace
 
   # ─────────────────────────── Тесты: macOS ────────────────────────────
   test-macos:
@@ -120,12 +130,12 @@ jobs:
           echo "$JDK/bin" >> "$GITHUB_PATH"
           "$JDK/bin/java" -version
 
-      - name: Tests (JVM + macosArm64 native)
+      - name: Tests (testAll — JVM + macosArm64 native)
         shell: bash
         run: |
           set -euo pipefail
           export JAVA_HOME
-          ./gradlew jvmTest macosArm64Test --no-daemon --stacktrace
+          ./gradlew testAll --no-daemon --stacktrace
 
   # ────────────────────────── Тесты: Windows ───────────────────────────
   test-windows:
@@ -156,16 +166,15 @@ jobs:
           fi
           "$JAVA_HOME/bin/java" -version
 
-      # Только mingwX64Test: jvmTest на винде тянет за собой jvmProcessResources,
-      # а тот — сборку ВСЕХ срезов (linux/mingw/macos) для jar. На винде
-      # linux-срез линкуется lld без zlib и падает на сжатых debug-секциях
-      # (ELFCOMPRESS_ZLIB). JVM-тесты гоняются на linux и mac — там jvmTest
-      # собирает все срезы успешно. Windows проверяет своё: mingw-натив.
-      - name: Tests (mingwX64 native)
+      # testAll на винде = только mingwX64Test: jvmTest здесь тянет за собой
+      # jvmProcessResources, а тот — сборку ВСЕХ срезов (linux/mingw/macos) для
+      # jar. На винде linux-срез линкуется lld без zlib и падает на сжатых
+      # debug-секциях (ELFCOMPRESS_ZLIB). JVM-тесты гоняются на linux и mac.
+      - name: Tests (testAll — mingwX64 native)
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew mingwX64Test --no-daemon --stacktrace
+          ./gradlew testAll --no-daemon --stacktrace
 
   # ──────────────────────────── Публикация ─────────────────────────────
   publish:
